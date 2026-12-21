@@ -23,6 +23,87 @@ class VisionAI:
         self.last_error: str | None = None
         self.last_detections: tuple[WorldObject, ...] = ()
         self.last_debug_frame: np.ndarray | None = None
+        self.track_status = "IDLE"
+        self.track_confidence = 0.0
+        self.track_position: tuple[float, float] | None = None
+        self.track_last_seen_ns = 0
+        self.track_confirmed_frames = 0
+        self.track_lost_frames = 0
+
+    def _update_minimap_track(
+        self,
+        candidates: list[tuple[int, tuple[int, int, int, int]]],
+        minimap_bbox: tuple[int, int, int, int],
+    ) -> WorldObject | None:
+        mx, my, mw, mh = minimap_bbox
+        now_ns = time.monotonic_ns()
+        viable = []
+        for area, (rx, ry, rw, rh) in candidates:
+            if 20 <= rw <= 90 and 20 <= rh <= 90:
+                aspect = rw / float(rh)
+                if 0.55 <= aspect <= 1.8:
+                    viable.append((area, (rx, ry, rw, rh)))
+
+        chosen = None
+        if viable:
+            if self.track_position is not None:
+                nearby = []
+                for area, (rx, ry, rw, rh) in viable:
+                    cx = mx + rx + rw / 2.0
+                    cy = my + ry + rh / 2.0
+                    distance = (
+                        (cx - self.track_position[0]) ** 2
+                        + (cy - self.track_position[1]) ** 2
+                    ) ** 0.5
+                    if distance <= 70.0:
+                        nearby.append((distance, area, (rx, ry, rw, rh), (cx, cy)))
+                if nearby:
+                    _, area, (rx, ry, rw, rh), (cx, cy) = min(
+                        nearby,
+                        key=lambda item: item[0],
+                    )
+                    chosen = (area, (rx, ry, rw, rh), (cx, cy))
+            if chosen is None:
+                area, (rx, ry, rw, rh) = max(
+                    viable,
+                    key=lambda item: item[0],
+                )
+                cx = mx + rx + rw / 2.0
+                cy = my + ry + rh / 2.0
+                chosen = (area, (rx, ry, rw, rh), (cx, cy))
+
+        if chosen is None:
+            self.track_lost_frames += 1
+            if self.track_lost_frames >= 2:
+                self.track_status = "LOST"
+                self.track_confidence = 0.0
+            return None
+
+        area, (rx, ry, rw, rh), (cx, cy) = chosen
+        age = now_ns - self.track_last_seen_ns
+        if age > 2_000_000_000:
+            self.track_confirmed_frames = 0
+        self.track_confirmed_frames += 1
+        self.track_lost_frames = 0
+        self.track_last_seen_ns = now_ns
+        self.track_position = (cx, cy)
+        self.track_status = (
+            "TRACKING" if self.track_confirmed_frames >= 2 else "ACQUIRING"
+        )
+        confidence = min(
+            0.95,
+            0.55
+            + area / 5000.0
+            + min(0.15, (self.track_confirmed_frames - 1) * 0.05),
+        )
+        self.track_confidence = round(confidence, 3)
+        return WorldObject(
+            kind="player_minimap",
+            position=Position(cx, cy),
+            confidence=self.track_confidence,
+            track_id="minimap-player-1",
+            bbox=(mx + rx, my + ry, rw, rh),
+        )
 
     @staticmethod
     def _color_components(mask: np.ndarray, minimum_area: int = 20):
@@ -70,20 +151,7 @@ class VisionAI:
         hsv = cv2.cvtColor(roi, cv2.COLOR_BGR2HSV)
         cyan = cv2.inRange(hsv, (78, 50, 50), (105, 255, 255))
         components = self._color_components(cyan, minimum_area=200)
-        for area, (rx, ry, rw, rh) in components:
-            if 20 <= rw <= 90 and 20 <= rh <= 90:
-                aspect = rw / float(rh)
-                if 0.55 <= aspect <= 1.8:
-                    confidence = min(0.9, 0.55 + area / 4000.0)
-                    cx = x + rx + rw / 2.0
-                    cy = y + ry + rh / 2.0
-                    return WorldObject(
-                        kind="player_minimap",
-                        position=Position(cx, cy),
-                        confidence=round(confidence, 3),
-                        bbox=(x + rx, y + ry, rw, rh),
-                    )
-        return None
+        return self._update_minimap_track(components, (x, y, width, height))
 
     def _detect_scene_player(self, bgr: np.ndarray) -> WorldObject | None:
         height, width = bgr.shape[:2]
@@ -231,6 +299,11 @@ class VisionAI:
                 minimap_player = self._detect_minimap_player(bgr, minimap_bbox)
                 if minimap_player is not None:
                     detections.append(minimap_player)
+            else:
+                self.track_lost_frames += 1
+                if self.track_lost_frames >= 2:
+                    self.track_status = "LOST"
+                    self.track_confidence = 0.0
             scene_player = self._detect_scene_player(bgr)
             if scene_player is not None:
                 detections.append(scene_player)
@@ -277,6 +350,18 @@ class VisionAI:
                 }
                 for obj in self.last_detections
             ],
+            "minimap_tracking": {
+                "status": self.track_status,
+                "confidence": self.track_confidence,
+                "position": (
+                    {"x": self.track_position[0], "y": self.track_position[1]}
+                    if self.track_position is not None
+                    else None
+                ),
+                "confirmed_frames": self.track_confirmed_frames,
+                "lost_frames": self.track_lost_frames,
+                "track_id": "minimap-player-1",
+            },
             "obstacle_detection": "NOT_IMPLEMENTED",
             "map_boundary_detection": "MINIMAP_BOUNDS_ONLY",
         }

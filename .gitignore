@@ -13,6 +13,9 @@ build/
 
 datasets/exports/
 datasets/sessions/
+datasets/maps/
 reports/*
 !reports/phase-0/
 !reports/phase-0/audit-report.md
+!reports/phase-1/
+!reports/phase-1/map-recorder-live-report.md

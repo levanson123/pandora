@@ -159,7 +159,7 @@ class DashboardPage(ttk.Frame):
 
         right = ttk.Frame(self)
         right.grid(row=1, column=1, sticky="nsew")
-        right.rowconfigure(4, weight=1)
+        right.rowconfigure(5, weight=1)
         right.columnconfigure(0, weight=1)
 
         control = ttk.Frame(right, style="Panel.TFrame")
@@ -248,8 +248,37 @@ class DashboardPage(ttk.Frame):
         self._recording_request_pending = False
         self._recording_result = None
 
+        map_recording = ttk.Frame(right, style="Panel.TFrame")
+        map_recording.grid(row=3, column=0, sticky="ew", pady=(0, 8))
+        ttk.Label(
+            map_recording,
+            text="MAP JOURNEY RECORDER",
+            style="SectionTitle.TLabel",
+        ).grid(row=0, column=0, columnspan=2, sticky="w", padx=12, pady=(8, 2))
+        self.map_recording_status = ttk.Label(
+            map_recording,
+            text="IDLE · Tracking: -",
+            style="Secondary.TLabel",
+        )
+        self.map_recording_status.grid(
+            row=1, column=0, columnspan=2, sticky="w", padx=12, pady=2
+        )
+        self.map_recording_buttons = {}
+        for column, (key, text) in enumerate(
+            (("start", "START MAP"), ("stop", "STOP MAP"))
+        ):
+            button = ttk.Button(
+                map_recording,
+                text=text,
+                command=lambda action=key: self._map_recording_request(action),
+            )
+            button.grid(row=2, column=column, sticky="ew", padx=12, pady=(3, 8))
+            map_recording.columnconfigure(column, weight=1)
+            self.map_recording_buttons[key] = button
+        self._map_recording_request_pending = False
+
         perf = ttk.Frame(right, style="Panel.TFrame")
-        perf.grid(row=3, column=0, sticky="ew", pady=(0, 8))
+        perf.grid(row=4, column=0, sticky="ew", pady=(0, 8))
         ttk.Label(perf, text="PERFORMANCE", style="SectionTitle.TLabel").grid(
             row=0, column=0, columnspan=2, sticky="w", padx=12, pady=(10, 6)
         )
@@ -279,6 +308,56 @@ class DashboardPage(ttk.Frame):
             borderwidth=0,
         )
 
+    def _map_recording_request(self, action: str):
+        if self._map_recording_request_pending:
+            return
+        self._map_recording_request_pending = True
+        for button in self.map_recording_buttons.values():
+            button.configure(state="disabled")
+        self.map_recording_status.configure(
+            text="Starting map recording…" if action == "start" else "Stopping map recording…"
+        )
+        path = "/map/start" if action == "start" else "/map/stop"
+        payload = {"hz": 3} if action == "start" else None
+        threading.Thread(
+            target=lambda: self._map_recording_worker(path, payload),
+            daemon=True,
+        ).start()
+
+    def _map_recording_worker(self, path: str, payload: dict | None):
+        try:
+            response = self.api.post(path, payload)
+            error = None
+        except Exception as exc:
+            response = None
+            error = str(exc)
+        self.app.root.after(
+            0,
+            lambda: self._finish_map_recording_request(response, error),
+        )
+
+    def _finish_map_recording_request(
+        self,
+        response: dict | None,
+        error: str | None,
+    ):
+        self._map_recording_request_pending = False
+        if error or response is None:
+            self.app.notify("Map recording failed: " + (error or "No response"))
+        elif response.get("started") is True:
+            manifest = response.get("manifest") or {}
+            self.map_recording_status.configure(
+                text=f"RECORDING · {manifest.get('session_name')} · 3 Hz"
+            )
+        elif response.get("stopped") is True:
+            manifest = response.get("manifest") or {}
+            self.map_recording_status.configure(
+                text=(
+                    f"IDLE · {manifest.get('sample_count', 0)} samples · "
+                    f"{manifest.get('lost_count', 0)} LOST"
+                )
+            )
+
     def _recording_request(self, action: str):
         if self._recording_request_pending:
             return
@@ -286,6 +365,8 @@ class DashboardPage(ttk.Frame):
             self._recording_result = None
         self._recording_request_pending = True
         for button in self.recording_buttons.values():
+            button.configure(state="disabled")
+        for button in self.map_recording_buttons.values():
             button.configure(state="disabled")
         self.recording_status.configure(
             text="Starting recording…" if action == "start" else "Saving recording…"
@@ -618,6 +699,7 @@ class DashboardPage(ttk.Frame):
                 card.set_status("OFFLINE", "Core not reachable", COLORS["danger"])
             self.control_status.configure(text="DISCONNECTED")
             self.recording_status.configure(text="CORE OFFLINE")
+            self.map_recording_status.configure(text="CORE OFFLINE")
             self.preview_image = None
             self.last_pil_image = None
             self.preview_canvas.delete("preview_image")
@@ -647,6 +729,9 @@ class DashboardPage(ttk.Frame):
         recording_data = status.get("recording") or {}
         frame_recording = recording_data.get("frames") or {}
         ai_status = (status.get("ai_modules") or {}).get("vision", {}).get("status")
+        vision_data = (status.get("ai_modules") or {}).get("vision") or {}
+        tracking = vision_data.get("minimap_tracking") or {}
+        map_recording = status.get("map_recording") or {}
         points = status.get("manual_action_points") or {}
         self.action_points = {
             "attack": points.get("attack"),
@@ -697,6 +782,15 @@ class DashboardPage(ttk.Frame):
                 f"{frame_recording.get('duplicate_count', 0)} duplicates skipped · "
                 f"{frame_recording.get('capture_failure_count', 0)} capture errors · "
                 f"{frame_recording.get('resolution_mismatch_count', 0)} wrong-size"
+            )
+        )
+        map_status = map_recording.get("status", "IDLE")
+        tracking_status = tracking.get("status", "IDLE")
+        tracking_confidence = tracking.get("confidence", 0.0)
+        self.map_recording_status.configure(
+            text=(
+                f"{map_status} · samples {map_recording.get('sample_count', 0)} · "
+                f"{tracking_status} {tracking_confidence:.2f}"
             )
         )
 
@@ -775,6 +869,14 @@ class DashboardPage(ttk.Frame):
             )
             self.recording_buttons["stop"].configure(
                 state="normal" if active_recording else "disabled"
+            )
+        if not self._map_recording_request_pending:
+            map_active = map_status == "RECORDING"
+            self.map_recording_buttons["start"].configure(
+                state="normal" if can_record and not map_active else "disabled"
+            )
+            self.map_recording_buttons["stop"].configure(
+                state="normal" if map_active else "disabled"
             )
         self._update_manual_controls()
 

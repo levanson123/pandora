@@ -38,6 +38,7 @@ from .recording import (
     DatasetManager,
     DataQualityChecker,
     LearningPipeline,
+    MapJourneyRecorder,
 )
 
 
@@ -93,6 +94,7 @@ class PandoraCore:
         )
         self.quality_checker = DataQualityChecker()
         self.learning_pipeline = LearningPipeline()
+        self.map_recorder = MapJourneyRecorder()
         self.pipeline_metrics = {}
         self._ai_thread = None
         self._ai_stop = threading.Event()
@@ -196,6 +198,7 @@ class PandoraCore:
                 "input_controller": self.input_controller.status(),
             },
             "recording": recording_status,
+            "map_recording": self.map_recorder.snapshot(),
             "pipeline_metrics": dict(self.pipeline_metrics),
             "navigation": (
                 {
@@ -232,6 +235,10 @@ class PandoraCore:
                 try:
                     snapshot = self.vision.recognize(frame)
                     self.world_state.update(snapshot)
+                    self.map_recorder.record(
+                        frame,
+                        self.vision.status(),
+                    )
                     config = load_config()
                     destination = config.get("navigation_destination")
                     if (
@@ -286,6 +293,10 @@ class PandoraCore:
                     self.send_json(200, core.status())
                 elif self.path == "/vision/status":
                     self.send_json(200, core.vision.status())
+                elif self.path == "/map/status":
+                    self.send_json(200, core.map_recorder.snapshot())
+                elif self.path == "/map/sessions":
+                    self.send_json(200, {"sessions": core.map_recorder.list_sessions()})
                 elif self.path == "/recording/status":
                     self.send_json(200, core.status()["recording"])
                 elif self.path == "/sessions":
@@ -330,6 +341,7 @@ class PandoraCore:
                     core.control_state = "STOPPED"
                     core.input_controller.emergency_stop()
                     core._ai_stop.set()
+                    core.map_recorder.stop()
                     core.monitor.stop()
                     threading.Thread(target=self.server.shutdown, daemon=True).start()
                     self.send_json(200, {"stopped": True, "pid": os.getpid()})
@@ -339,6 +351,46 @@ class PandoraCore:
                     core.pipeline_metrics.update(payload)
                     core.pipeline_metrics["updated_monotonic_ns"] = time.monotonic_ns()
                     self.send_json(200, {"recorded": True})
+                elif self.path in {"/map/start", "/map/stop"}:
+                    if self.path == "/map/start":
+                        status = core.status()
+                        if (
+                            status["device_status"] != "device"
+                            or not status["running"]
+                            or not status["control_enabled"]
+                            or status.get("last_frame_age_seconds") is None
+                            or status["last_frame_age_seconds"] > 3.0
+                        ):
+                            self.send_json(409, {
+                                "started": False,
+                                "error": "Map recording requires a connected device and fresh frame",
+                            })
+                            return
+                        length = int(self.headers.get("Content-Length", "0"))
+                        payload = json.loads(self.rfile.read(length).decode("utf-8")) if length else {}
+                        try:
+                            manifest = core.map_recorder.start(
+                                payload.get("name"),
+                                payload.get("hz", 3),
+                            )
+                            self.send_json(200, {"started": True, "manifest": manifest})
+                        except (RuntimeError, ValueError) as exc:
+                            self.send_json(409, {"started": False, "error": str(exc)})
+                    else:
+                        manifest = core.map_recorder.stop()
+                        if manifest is None:
+                            self.send_json(409, {"stopped": False, "error": "No active map recording session"})
+                        else:
+                            self.send_json(200, {"stopped": True, "manifest": manifest})
+                elif self.path.startswith("/map/sessions/") and self.path.endswith("/export"):
+                    session_name = unquote(
+                        self.path[len("/map/sessions/"):-len("/export")]
+                    )
+                    export_path = core.map_recorder.export_session(session_name)
+                    if export_path is None:
+                        self.send_json(404, {"error": "Map session not found"})
+                    else:
+                        self.send_json(200, {"exported": True, "path": str(export_path)})
                 elif self.path in {
                     "/control/start",
                     "/control/pause",
@@ -702,7 +754,11 @@ class PandoraCore:
                 return 0 <= x < width and 0 <= y < height
 
             def do_DELETE(self):
-                if self.path.startswith("/sessions/"):
+                if self.path.startswith("/map/sessions/"):
+                    session_name = unquote(self.path[len("/map/sessions/"):])
+                    deleted = core.map_recorder.delete_session(session_name)
+                    self.send_json(200 if deleted else 404, {"deleted": deleted})
+                elif self.path.startswith("/sessions/"):
                     session_name = unquote(self.path[len("/sessions/"):])
                     deleted = core.dataset_manager.delete_session(session_name)
                     self.send_json(200 if deleted else 404, {"deleted": deleted})

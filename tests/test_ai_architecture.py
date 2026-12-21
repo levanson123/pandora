@@ -127,6 +127,26 @@ class AiArchitectureTest(unittest.TestCase):
             or "player_scene_candidate" in kinds
         )
 
+    def test_minimap_track_uses_temporal_nearby_candidate_and_lost_state(self):
+        vision = VisionAI()
+        bbox = (1497, 59, 346, 205)
+        first = vision._update_minimap_track(
+            [(700, (100, 100, 40, 40))],
+            bbox,
+        )
+        self.assertIsNotNone(first)
+        self.assertEqual(first.track_id, "minimap-player-1")
+        second = vision._update_minimap_track(
+            [(700, (102, 102, 40, 40))],
+            bbox,
+        )
+        self.assertIsNotNone(second)
+        self.assertEqual(vision.track_status, "TRACKING")
+        lost = vision._update_minimap_track([], bbox)
+        lost = vision._update_minimap_track([], bbox)
+        self.assertIsNone(lost)
+        self.assertEqual(vision.track_status, "LOST")
+
     def test_learning_engine_persists_real_observations(self):
         with TemporaryDirectory() as directory:
             engine = LearningEngine(str(Path(directory) / "learning.json"))

@@ -150,6 +150,34 @@ Sessions are stored under `datasets/sessions/` with:
 The learning pipeline only prepares quality-approved samples and does not claim a model
 is trained or successful. Independent evaluation is required.
 
+## Map Journey Recorder
+
+Map Recorder is an observation-only capture mode. It writes 2-5 Hz timestamped
+pixel samples, minimap crops and tracking state. It does not infer world coordinates,
+send movement input or start combat.
+
+Core API:
+
+```text
+POST /map/start
+POST /map/stop
+GET  /map/status
+GET  /map/sessions
+POST /map/sessions/{name}/export
+DELETE /map/sessions/{name}
+```
+
+Session files are written below `datasets/maps/`:
+
+```text
+manifest.json
+samples.jsonl
+minimap/*.png
+```
+
+Tracking states are `TRACKING`, `ACQUIRING`, `LOST` or `IDLE`. Lost or missing
+minimap markers are recorded with `x`, `y` and confidence set to null/zero.
+
 ## Vision AI and Debug
 
 The live Vision module analyzes real 1920x1080 MuMu frames with OpenCV. It reports

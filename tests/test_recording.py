@@ -11,6 +11,8 @@ from pandora.recording.input_recorder import InputRecorder
 from pandora.recording.learning_pipeline import LearningPipeline
 from pandora.recording.models import InputEvent
 from pandora.recording.synchronizer import FrameInputSynchronizer
+from pandora.recording.map_recorder import MapJourneyRecorder
+from pandora.capture import Frame
 
 
 class FakeFrame:
@@ -186,6 +188,64 @@ class RecordingTest(unittest.TestCase):
             self.assertIsNotNone(export_path)
             self.assertTrue(export_path.exists())
             self.assertTrue(manager.delete_session("test-session"))
+
+    def test_map_journey_recorder_tracks_lost_and_tracked_samples(self):
+        fixture = Path("tests/fixtures/real-mumu-frame.png")
+        self.assertTrue(fixture.is_file())
+        frame = Frame(
+            fixture.read_bytes(),
+            "adb",
+            time.time(),
+            image_format="png",
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            recorder = MapJourneyRecorder(directory)
+            manifest = recorder.start("real-map-test", hz=5)
+            self.assertTrue(manifest["recording"])
+            recorder.record(
+                frame,
+                {
+                    "detections": [
+                        {
+                            "kind": "minimap",
+                            "confidence": 0.82,
+                            "bbox": [1497, 59, 346, 205],
+                        },
+                        {
+                            "kind": "player_minimap",
+                            "confidence": 0.88,
+                            "bbox": [1600, 145, 40, 40],
+                            "position": {"x": 1620.0, "y": 165.0},
+                        },
+                    ]
+                },
+            )
+            time.sleep(0.21)
+            recorder.record(
+                frame,
+                {
+                    "detections": [
+                        {
+                            "kind": "minimap",
+                            "confidence": 0.82,
+                            "bbox": [1497, 59, 346, 205],
+                        }
+                    ]
+                },
+            )
+            completed = recorder.stop()
+            snapshot = recorder.snapshot()
+            self.assertEqual(completed["sample_count"], 2)
+            self.assertEqual(completed["tracked_count"], 1)
+            self.assertEqual(completed["lost_count"], 1)
+            self.assertEqual(snapshot["status"], "IDLE")
+            samples = (Path(directory) / "real-map-test" / "samples.jsonl")
+            self.assertTrue(samples.is_file())
+            rows = [
+                __import__("json").loads(line)
+                for line in samples.read_text(encoding="utf-8").splitlines()
+            ]
+            self.assertEqual([row["status"] for row in rows], ["TRACKING", "LOST"])
 
 
 if __name__ == "__main__":

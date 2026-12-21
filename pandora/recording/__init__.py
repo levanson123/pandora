@@ -4,6 +4,7 @@ from .synchronizer import FrameInputSynchronizer
 from .dataset_manager import DatasetManager
 from .quality_checker import DataQualityChecker
 from .learning_pipeline import LearningPipeline
+from .map_recorder import MapJourneyRecorder
 
 __all__ = [
     "InputRecorder",
@@ -12,4 +13,5 @@ __all__ = [
     "DatasetManager",
     "DataQualityChecker",
     "LearningPipeline",
+    "MapJourneyRecorder",
 ]
