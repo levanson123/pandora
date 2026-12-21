@@ -13,4 +13,6 @@ build/
 
 datasets/exports/
 datasets/sessions/
-reports/
+reports/*
+!reports/phase-0/
+!reports/phase-0/audit-report.md
