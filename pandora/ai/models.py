@@ -17,6 +17,7 @@ class WorldObject:
     position: Position
     confidence: float
     track_id: str | None = None
+    bbox: tuple[int, int, int, int] | None = None
 
 
 @dataclass

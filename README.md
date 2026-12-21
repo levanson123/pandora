@@ -150,6 +150,23 @@ Sessions are stored under `datasets/sessions/` with:
 The learning pipeline only prepares quality-approved samples and does not claim a model
 is trained or successful. Independent evaluation is required.
 
+## Vision AI and Debug
+
+The live Vision module analyzes real 1920x1080 MuMu frames with OpenCV. It reports
+minimap, minimap player-marker and scene-player candidates, plus relevant red game
+markers. Confidence scores and bounding boxes are emitted through `/vision/status`
+and World State.
+
+Debug frames are available through `GET /frame/debug`. They contain real detection
+boxes from the same captured frame and do not use synthetic detections.
+
+Current limitations:
+
+- Obstacles and map boundaries outside the minimap are not classified.
+- Boss/mob/item identity requires trained YOLO or another labeled detector.
+- A player scene/minimap candidate is a heuristic candidate, not a guarantee.
+- Existing visual detections do not send movement or combat input.
+
 ## YOLO Annotation
 
 Open **Dataset Manager**, select a recorded session, choose a class, and drag boxes around

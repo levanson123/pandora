@@ -100,8 +100,32 @@ class AiArchitectureTest(unittest.TestCase):
             image_format="png",
         )
         snapshot = VisionAI().recognize(frame)
-        self.assertEqual(snapshot.map_id, "OBSERVED_FRAME")
+        self.assertIsNone(snapshot.map_id)
         self.assertEqual(len(snapshot.objects), 0)
+
+    def test_vision_detects_minimap_and_markers_in_real_mumu_frame(self):
+        from PIL import Image as PillowImage
+
+        fixture = Path("tests/fixtures/real-mumu-frame.png")
+        self.assertTrue(fixture.is_file())
+        with PillowImage.open(fixture) as image:
+            frame_data = fixture.read_bytes()
+            size = image.size
+        frame = Frame(
+            frame_data,
+            "adb",
+            time.time(),
+            image_format="png",
+        )
+        snapshot = VisionAI().recognize(frame)
+        kinds = {obj.kind: obj for obj in snapshot.objects}
+        self.assertEqual(size, (1920, 1080))
+        self.assertIn("minimap", kinds)
+        self.assertGreaterEqual(kinds["minimap"].confidence, 0.8)
+        self.assertTrue(
+            "player_minimap" in kinds
+            or "player_scene_candidate" in kinds
+        )
 
     def test_learning_engine_persists_real_observations(self):
         with TemporaryDirectory() as directory:

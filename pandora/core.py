@@ -7,6 +7,7 @@ import os
 import signal
 import threading
 import time
+import cv2
 from urllib.parse import unquote
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -283,6 +284,8 @@ class PandoraCore:
             def do_GET(self):
                 if self.path == "/status":
                     self.send_json(200, core.status())
+                elif self.path == "/vision/status":
+                    self.send_json(200, core.vision.status())
                 elif self.path == "/recording/status":
                     self.send_json(200, core.status()["recording"])
                 elif self.path == "/sessions":
@@ -300,6 +303,23 @@ class PandoraCore:
                             "digest": frame.digest,
                             "provider": frame.provider,
                             "png_base64": base64.b64encode(frame.to_png_bytes()).decode("ascii"),
+                        })
+                elif self.path == "/frame/debug":
+                    frame = core.monitor.last_frame
+                    if frame is None:
+                        self.send_json(503, {"error": "No captured frame"})
+                    elif core.vision.last_debug_frame is None:
+                        self.send_json(503, {"error": "No Vision debug frame"})
+                    else:
+                        encoded = cv2.imencode(
+                            ".png",
+                            core.vision.last_debug_frame,
+                        )[1].tobytes()
+                        self.send_json(200, {
+                            "timestamp": frame.timestamp,
+                            "digest": frame.digest,
+                            "vision": core.vision.status(),
+                            "png_base64": base64.b64encode(encoded).decode("ascii"),
                         })
                 else:
                     self.send_json(404, {"error": "Not found"})

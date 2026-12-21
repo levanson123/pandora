@@ -28,4 +28,14 @@ class WorldState:
             "map_id": None if snapshot is None else snapshot.map_id,
             "object_count": 0 if snapshot is None else len(snapshot.objects),
             "blocked": False if snapshot is None else snapshot.blocked,
+            "detections": [
+                {
+                    "kind": obj.kind,
+                    "position": {"x": obj.position.x, "y": obj.position.y},
+                    "confidence": obj.confidence,
+                    "bbox": obj.bbox,
+                    "track_id": obj.track_id,
+                }
+                for obj in (() if snapshot is None else snapshot.objects)
+            ],
         }
