@@ -1,0 +1,99 @@
+import time
+import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import Mock, patch
+
+from pandora.capture import AdbCapture
+from pandora.ai.input_controller import InputController
+from pandora.ai.learning import LearningEngine
+from pandora.ai.movement import MovementPlanner
+from pandora.ai.strategy import StrategyPlanner
+from pandora.ai.vision import VisionAI
+from pandora.ai.world_state import WorldState
+from pandora.ai.models import Position, WorldSnapshot
+
+
+class FakeAdbCapture:
+    def __init__(self):
+        self.taps = []
+        self.swipes = []
+        self.cancelled_swipes = 0
+
+    def send_tap(self, x, y):
+        self.taps.append((x, y))
+        return True
+
+    def send_swipe(self, x1, y1, x2, y2, duration_ms, cancelled):
+        self.swipes.append((x1, y1, x2, y2, duration_ms))
+        return not cancelled.is_set()
+
+    def cancel_swipe(self):
+        self.cancelled_swipes += 1
+        return True
+
+
+class AiArchitectureTest(unittest.TestCase):
+    def test_emergency_stop_blocks_input(self):
+        adb = FakeAdbCapture()
+        controller = InputController(adb)
+        self.assertTrue(controller.tap(10, 20))
+        controller.emergency_stop()
+        self.assertFalse(controller.tap(30, 40))
+        self.assertEqual(adb.taps, [(10, 20)])
+
+    def test_emergency_stop_cancels_and_blocks_swipes(self):
+        adb = FakeAdbCapture()
+        controller = InputController(adb)
+        self.assertTrue(controller.swipe(1, 2, 3, 4, 250))
+
+        self.assertTrue(controller.emergency_stop())
+
+        self.assertEqual(adb.cancelled_swipes, 1)
+        self.assertFalse(controller.swipe(1, 2, 3, 4, 250))
+        self.assertEqual(len(adb.swipes), 1)
+
+    def test_adb_swipe_uses_bounded_explicit_gesture(self):
+        process = Mock()
+        process.returncode = 0
+        provider = AdbCapture("127.0.0.1:16384", "adb.exe")
+        with patch("pandora.capture.subprocess.Popen", return_value=process) as popen:
+            self.assertTrue(provider.send_swipe(1, 2, 3, 4, 250))
+
+        command = popen.call_args.args[0]
+        self.assertEqual(
+            command,
+            [
+                "adb.exe", "-s", "127.0.0.1:16384", "shell", "input", "swipe",
+                "1", "2", "3", "4", "250",
+            ],
+        )
+        process.communicate.assert_called_once_with(timeout=5.25)
+
+    def test_movement_planner_returns_navigation_only(self):
+        world = WorldState()
+        world.update(WorldSnapshot(timestamp=time.time(), position=Position(1, 2)))
+        plan = MovementPlanner(world).plan_route(Position(20, 30))
+        self.assertEqual(len(plan.route), 2)
+        self.assertFalse(any(action.kind in {"skill", "combo", "attack"} for action in plan.actions))
+
+    def test_strategy_planner_does_not_plan_combat(self):
+        world = WorldState()
+        plan = StrategyPlanner(world).choose_farm_strategy(["zone-a"], "mob")
+        self.assertEqual(plan.area_id, "zone-a")
+        self.assertFalse(hasattr(plan, "combat_action"))
+
+    def test_vision_is_explicitly_not_implemented(self):
+        status = VisionAI().status()
+        self.assertEqual(status["status"], "MODULE_NOT_IMPLEMENTED")
+
+    def test_learning_engine_persists_real_observations(self):
+        with TemporaryDirectory() as directory:
+            engine = LearningEngine(str(Path(directory) / "learning.json"))
+            engine.record_route("north-route", 30.0, 4.0, "observed-success")
+            data = engine.status()
+            self.assertEqual(data["route_count"], 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

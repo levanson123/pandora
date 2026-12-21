@@ -1,0 +1,9 @@
+{
+  "capture_fps": 1,
+  "normal_attack_keys": [],
+  "mouse_buttons": [
+    "left",
+    "right"
+  ],
+  "device": "127.0.0.1:16384"
+}
