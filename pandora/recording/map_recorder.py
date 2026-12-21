@@ -27,6 +27,28 @@ class MapJourneyRecorder:
         self.tracked_count = 0
         self.lost_count = 0
         self.total_displacement_px = 0.0
+        self.auto_mode = True
+        self.auto_started_count = 0
+
+    def ensure_auto_session(self, vision_status: dict, hz: int = 3) -> dict | None:
+        if not self.auto_mode:
+            return None
+        if self.active_session is not None:
+            return None
+        minimap_visible = any(
+            item.get("kind") == "minimap"
+            for item in vision_status.get("detections", [])
+        )
+        if not minimap_visible:
+            return None
+        manifest = self.start(
+            name=f"map-auto-{int(time.time())}",
+            hz=hz,
+        )
+        manifest["mode"] = "AUTO_MAP_ENTRY"
+        self._write_manifest(manifest)
+        self.auto_started_count += 1
+        return manifest
 
     def start(self, name: str | None = None, hz: int = 3) -> dict:
         if type(hz) is not int or hz not in self.ALLOWED_HZ:
@@ -86,6 +108,7 @@ class MapJourneyRecorder:
         completed = self.active_session
         self.active_session = None
         self.status_text = "IDLE"
+        self.auto_mode = False
         return manifest
 
     def record(
@@ -228,6 +251,8 @@ class MapJourneyRecorder:
                 "lost_count": self.lost_count,
                 "total_displacement_px": round(self.total_displacement_px, 3),
                 "last_position": list(self._last_position) if self._last_position else None,
+                "auto_mode": self.auto_mode,
+                "auto_started_count": self.auto_started_count,
             }
 
     def list_sessions(self) -> list[dict]:

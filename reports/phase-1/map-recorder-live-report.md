@@ -20,6 +20,8 @@ multi-direction movement test could not be observed in this turn.
   - `POST /map/sessions/{name}/export`
   - `DELETE /map/sessions/{name}`
 - Added Map Journey Recorder controls and status to the existing GUI dashboard.
+- Automatic mode starts a new map session as soon as Vision detects a minimap
+  after entering gameplay. A session continues recording LOST samples until stopped.
 - Sessions store `manifest.json`, `samples.jsonl`, minimap crops and export ZIP.
 - No input command or combat behavior was added.
 

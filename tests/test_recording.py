@@ -189,6 +189,26 @@ class RecordingTest(unittest.TestCase):
             self.assertTrue(export_path.exists())
             self.assertTrue(manager.delete_session("test-session"))
 
+    def test_map_recorder_auto_starts_on_real_minimap_and_stays_single_session(self):
+        with tempfile.TemporaryDirectory() as directory:
+            recorder = MapJourneyRecorder(directory)
+            first = recorder.ensure_auto_session(
+                {
+                    "detections": [
+                        {"kind": "minimap", "confidence": 0.82, "bbox": [1497, 59, 346, 205]}
+                    ]
+                },
+                hz=3,
+            )
+            self.assertIsNotNone(first)
+            self.assertTrue(first["mode"] == "AUTO_MAP_ENTRY")
+            second = recorder.ensure_auto_session(
+                {"detections": [{"kind": "minimap", "confidence": 0.82}]},
+                hz=3,
+            )
+            self.assertIsNone(second)
+            recorder.stop()
+
     def test_map_journey_recorder_tracks_lost_and_tracked_samples(self):
         fixture = Path("tests/fixtures/real-mumu-frame.png")
         self.assertTrue(fixture.is_file())

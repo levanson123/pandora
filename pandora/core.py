@@ -235,10 +235,9 @@ class PandoraCore:
                 try:
                     snapshot = self.vision.recognize(frame)
                     self.world_state.update(snapshot)
-                    self.map_recorder.record(
-                        frame,
-                        self.vision.status(),
-                    )
+                    vision_status = self.vision.status()
+                    self.map_recorder.ensure_auto_session(vision_status, hz=3)
+                    self.map_recorder.record(frame, vision_status)
                     config = load_config()
                     destination = config.get("navigation_destination")
                     if (
@@ -373,6 +372,7 @@ class PandoraCore:
                                 payload.get("name"),
                                 payload.get("hz", 3),
                             )
+                            core.map_recorder.auto_mode = False
                             self.send_json(200, {"started": True, "manifest": manifest})
                         except (RuntimeError, ValueError) as exc:
                             self.send_json(409, {"started": False, "error": str(exc)})
