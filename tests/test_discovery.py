@@ -31,6 +31,15 @@ class DiscoveryTest(unittest.TestCase):
         self.assertEqual(devices[0]["status"], "device")
         self.assertEqual(devices[0]["port"], 16384)
 
+    def test_select_mumu_device_prefers_known_mumu_port(self):
+        devices = [
+            {"serial": "emulator-5554", "status": "device", "port": None},
+            {"serial": "127.0.0.1:16384", "status": "device", "port": 16384},
+        ]
+        with patch.object(discovery, "detect_adb_devices", return_value=devices):
+            selected = discovery.select_mumu_device("C:\\adb.exe")
+        self.assertEqual(selected, "127.0.0.1:16384")
+
 
 if __name__ == "__main__":
     unittest.main()

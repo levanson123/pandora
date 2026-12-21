@@ -196,7 +196,7 @@ class PandoraControlCenter:
         if status is None:
             self.top_status["core"].configure(text="CORE: OFFLINE")
             self.top_status["emulator"].configure(text="EMU: DISCONNECTED")
-            self.top_status["ai"].configure(text="AI: NOT IMPLEMENTED")
+            self.top_status["ai"].configure(text="AI: OFFLINE")
         else:
             devices = status.get("devices") or []
             connected = any(device.get("status") == "device" for device in devices)
@@ -206,7 +206,7 @@ class PandoraControlCenter:
                 text="EMU: CONNECTED" if connected else "EMU: DISCONNECTED"
             )
             self.top_status["ai"].configure(
-                text="AI: NOT IMPLEMENTED" if ai_status == "MODULE_NOT_IMPLEMENTED" else "AI: INACTIVE"
+                text="AI: ACTIVE" if ai_status == "ACTIVE" else "AI: WAITING"
             )
         self.top_status["tray"].configure(text="TRAY: NOT IMPLEMENTED")
 

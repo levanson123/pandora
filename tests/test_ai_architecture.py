@@ -3,8 +3,11 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
+from io import BytesIO
 
-from pandora.capture import AdbCapture
+from PIL import Image
+
+from pandora.capture import AdbCapture, Frame
 from pandora.ai.input_controller import InputController
 from pandora.ai.learning import LearningEngine
 from pandora.ai.movement import MovementPlanner
@@ -83,9 +86,22 @@ class AiArchitectureTest(unittest.TestCase):
         self.assertEqual(plan.area_id, "zone-a")
         self.assertFalse(hasattr(plan, "combat_action"))
 
-    def test_vision_is_explicitly_not_implemented(self):
+    def test_vision_waits_for_real_frame(self):
         status = VisionAI().status()
-        self.assertEqual(status["status"], "MODULE_NOT_IMPLEMENTED")
+        self.assertEqual(status["status"], "WAITING_FOR_REAL_FRAME")
+
+    def test_vision_analyzes_real_png_frame(self):
+        output = BytesIO()
+        Image.new("RGB", (1920, 1080), (32, 96, 160)).save(output, format="PNG")
+        frame = Frame(
+            output.getvalue(),
+            "adb",
+            time.time(),
+            image_format="png",
+        )
+        snapshot = VisionAI().recognize(frame)
+        self.assertEqual(snapshot.map_id, "OBSERVED_FRAME")
+        self.assertEqual(len(snapshot.objects), 0)
 
     def test_learning_engine_persists_real_observations(self):
         with TemporaryDirectory() as directory:

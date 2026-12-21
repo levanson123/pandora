@@ -677,8 +677,8 @@ class DashboardPage(ttk.Frame):
             COLORS["danger"] if capture_error or not capturing else COLORS["success"],
         )
         self.cards["ai"].set_status(
-            "NOT IMPLEMENTED" if ai_status == "MODULE_NOT_IMPLEMENTED" else "INACTIVE",
-            "Vision module",
+            "ACTIVE" if ai_status == "ACTIVE" else "WAITING",
+            "Real frame observation",
             COLORS["warning"],
         )
         self.cards["recording"].set_status(
@@ -785,7 +785,7 @@ class DashboardPage(ttk.Frame):
             f"Emulator: {'Connected' if connected_device else 'Disconnected'}",
             f"Recording: {recording}",
             f"Bot state: {control_state}",
-            f"Vision: {'NOT IMPLEMENTED' if ai_status == 'MODULE_NOT_IMPLEMENTED' else 'INACTIVE'}",
+            f"Vision: {'ACTIVE' if ai_status == 'ACTIVE' else 'WAITING'}",
         ]
         self.activity_text.insert("1.0", "\n".join(activity) + "\n")
 

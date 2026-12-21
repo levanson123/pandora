@@ -16,7 +16,24 @@ class MovementPlanner:
         snapshot = self.world_state.current()
         origin = snapshot.position if snapshot is not None else None
         route = (origin, destination) if origin is not None else (destination,)
-        return MovementPlan(route=route)
+        if origin is None:
+            return MovementPlan(
+                route=route,
+                estimated_seconds=None,
+            )
+        from .models import MovementAction
+
+        action = MovementAction(
+            kind="navigate",
+            target=destination,
+            reason="World State destination route; no combat action is generated.",
+        )
+        distance = ((destination.x - origin.x) ** 2 + (destination.y - origin.y) ** 2) ** 0.5
+        return MovementPlan(
+            route=route,
+            actions=(action,),
+            estimated_seconds=distance / 100.0,
+        )
 
     def status(self) -> dict:
         return {

@@ -156,6 +156,21 @@ def connect_device(adb_path: str, port: int) -> dict:
     return {"serial": serial, "status": "disconnected", "port": port, "details": output}
 
 
+def select_mumu_device(adb_path: str) -> str | None:
+    devices = detect_adb_devices(adb_path)
+    ready = [item for item in devices if item["status"] == "device"]
+    if not ready:
+        return None
+    priority_ports = (16384, 7555, 5555)
+    by_port = {item["port"]: item["serial"] for item in ready if item["port"] is not None}
+    for port in priority_ports:
+        if port in by_port:
+            return by_port[port]
+    if len(ready) == 1:
+        return ready[0]["serial"]
+    return None
+
+
 def discover_adb_ports(adb_path: str) -> list[int]:
     if not adb_path:
         return []

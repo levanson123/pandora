@@ -93,8 +93,42 @@ class AdbCapture(CaptureProvider):
 
     def reconnect(self) -> bool:
         try:
-            self._adb("devices")
-            return True
+            devices = subprocess.run(
+                [self.adb_path, "devices"],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                timeout=8,
+                check=False,
+            )
+            if devices.returncode != 0:
+                return False
+            if self.device and self.device.startswith("127.0.0.1:"):
+                connected = subprocess.run(
+                    [self.adb_path, "connect", self.device],
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    timeout=8,
+                    check=False,
+                )
+                if connected.returncode != 0:
+                    return False
+            result = subprocess.run(
+                [self.adb_path, "devices"],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                timeout=8,
+                check=False,
+            )
+            output = result.stdout.decode("utf-8", "replace")
+            if self.device:
+                for line in output.splitlines()[1:]:
+                    fields = line.strip().split()
+                    if fields and fields[0] == self.device:
+                        return len(fields) > 1 and fields[1] == "device"
+            return any(
+                line.strip() and not line.startswith("List of devices")
+                for line in output.splitlines()
+            )
         except (OSError, subprocess.TimeoutExpired, RuntimeError):
             return False
 
@@ -582,6 +616,19 @@ class WindowsWindowCapture(CaptureProvider):
 
         if result == 0:
             return None
-        header = struct.pack("<IIiiHHIIIIII", 40, width, height, 1, 32, 0,
-                             width * height * 4, 0, 0, 0, 0)
-        return Frame(header + pixels.raw, self.name, time.time())
+        bgra = pixels.raw
+        rgb = bytearray(width * height * 3)
+        for index in range(width * height):
+            source = index * 4
+            target = index * 3
+            rgb[target] = bgra[source + 2]
+            rgb[target + 1] = bgra[source + 1]
+            rgb[target + 2] = bgra[source]
+        return Frame(
+            bytes(rgb),
+            self.name,
+            time.time(),
+            image_format="rgb24",
+            width=width,
+            height=height,
+        )

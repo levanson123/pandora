@@ -3,7 +3,14 @@ name = "pandora-background-core"
 version = "0.1.0"
 description = "Independent Pandora AI core and capture health monitor"
 requires-python = ">=3.11"
-dependencies = ["psutil>=7.0,<8", "Pillow>=11,<12", "av>=14"]
+dependencies = ["psutil>=7.0,<8", "Pillow>=11,<12", "av>=14", "numpy>=2,<2.3"]
 
 [project.scripts]
 pandora = "pandora.cli:main"
+
+[build-system]
+requires = ["setuptools>=77", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+include = ["pandora*"]

@@ -12,7 +12,16 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from .capture import AdbCapture, ScrcpyServerCapture, WindowsWindowCapture
-from .discovery import discover_adb, adb_version, detect_mumu_instances, detect_adb_devices, discover_adb_ports, load_config, save_config
+from .discovery import (
+    discover_adb,
+    adb_version,
+    detect_mumu_instances,
+    detect_adb_devices,
+    discover_adb_ports,
+    select_mumu_device,
+    load_config,
+    save_config,
+)
 from .monitor import CaptureMonitor
 from .ai import (
     InputController,
@@ -84,6 +93,9 @@ class PandoraCore:
         self.quality_checker = DataQualityChecker()
         self.learning_pipeline = LearningPipeline()
         self.pipeline_metrics = {}
+        self._ai_thread = None
+        self._ai_stop = threading.Event()
+        self._navigation_plan = None
 
     @staticmethod
     def _make_capture_provider(provider_name: str, device: str | None):
@@ -95,11 +107,7 @@ class PandoraCore:
         adb_path = config.get("adb_path") or discover_adb()
         selected_device = device or config.get("device")
         if not selected_device and adb_path:
-            devices = detect_adb_devices(adb_path)
-            selected_device = next(
-                (item["serial"] for item in devices if item["status"] == "device"),
-                None,
-            )
+            selected_device = select_mumu_device(adb_path)
         if provider_name == "scrcpy":
             return ScrcpyServerCapture(selected_device, adb_path)
         return AdbCapture(selected_device, adb_path)
@@ -127,8 +135,12 @@ class PandoraCore:
         status = self.monitor.snapshot()
         config = load_config()
         adb_path = getattr(self.monitor.provider, "adb_path", None) or discover_adb()
-        devices = self._device_cache
-        resolution = self._resolution_cache
+        devices = detect_adb_devices(adb_path) if adb_path else []
+        mumu_instances = detect_mumu_instances()
+        resolution = self.adb_provider.get_resolution() if self.adb_provider else None
+        self._device_cache = devices
+        self._mumu_cache = mumu_instances
+        self._resolution_cache = resolution
         recording_status = {
             "status": self.dataset_manager.status_text,
             "active_session": (
@@ -184,12 +196,61 @@ class PandoraCore:
             },
             "recording": recording_status,
             "pipeline_metrics": dict(self.pipeline_metrics),
+            "navigation": (
+                {
+                    "route": [
+                        {"x": position.x, "y": position.y, "map_id": position.map_id}
+                        for position in self._navigation_plan.route
+                    ],
+                    "actions": [
+                        {
+                            "kind": action.kind,
+                            "target": {"x": action.target.x, "y": action.target.y},
+                            "reason": action.reason,
+                        }
+                        for action in self._navigation_plan.actions
+                    ],
+                    "estimated_seconds": self._navigation_plan.estimated_seconds,
+                }
+                if self._navigation_plan is not None
+                else None
+            ),
             "manual_action_points": config.get(
                 "manual_action_points",
                 {"attack": None, "skill": None},
             ),
         })
         return status
+
+    def _ai_loop(self) -> None:
+        last_digest = None
+        while not self._ai_stop.is_set() and self.monitor.running:
+            frame = self.monitor.latest_frame(max_age_seconds=3.0)
+            if frame is not None and frame.digest != last_digest:
+                last_digest = frame.digest
+                try:
+                    snapshot = self.vision.recognize(frame)
+                    self.world_state.update(snapshot)
+                    config = load_config()
+                    destination = config.get("navigation_destination")
+                    if (
+                        isinstance(destination, dict)
+                        and isinstance(destination.get("x"), (int, float))
+                        and isinstance(destination.get("y"), (int, float))
+                    ):
+                        from .ai.models import Position
+
+                        self._navigation_plan = self.movement.plan_route(
+                            Position(
+                                float(destination["x"]),
+                                float(destination["y"]),
+                            )
+                        )
+                    else:
+                        self._navigation_plan = None
+                except Exception as exc:
+                    self.vision.last_error = f"{type(exc).__name__}: {exc}"
+            time.sleep(0.5)
 
     def start(self):
         self.pid_file.write_text(str(os.getpid()), encoding="utf-8")
@@ -201,6 +262,13 @@ class PandoraCore:
                 int(config["adb_port"]),
             )
         self.monitor.start()
+        self._ai_stop.clear()
+        self._ai_thread = threading.Thread(
+            target=self._ai_loop,
+            name="pandora-ai-observation",
+            daemon=True,
+        )
+        self._ai_thread.start()
         core = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -241,6 +309,7 @@ class PandoraCore:
                     core.stop_requested = True
                     core.control_state = "STOPPED"
                     core.input_controller.emergency_stop()
+                    core._ai_stop.set()
                     core.monitor.stop()
                     threading.Thread(target=self.server.shutdown, daemon=True).start()
                     self.send_json(200, {"stopped": True, "pid": os.getpid()})
@@ -430,6 +499,27 @@ class PandoraCore:
                         updates["normal_attack_keys"] = list(payload["normal_attack_keys"])
                     if "mouse_buttons" in payload:
                         updates["mouse_buttons"] = list(payload["mouse_buttons"])
+                    if "navigation_destination" in payload:
+                        destination = payload["navigation_destination"]
+                        if destination is None:
+                            updates["navigation_destination"] = None
+                        elif (
+                            isinstance(destination, dict)
+                            and isinstance(destination.get("x"), (int, float))
+                            and not isinstance(destination.get("x"), bool)
+                            and isinstance(destination.get("y"), (int, float))
+                            and not isinstance(destination.get("y"), bool)
+                        ):
+                            updates["navigation_destination"] = {
+                                "x": float(destination["x"]),
+                                "y": float(destination["y"]),
+                            }
+                        else:
+                            self.send_json(400, {
+                                "configured": False,
+                                "error": "navigation_destination must contain numeric x and y",
+                            })
+                            return
                     if "manual_action_points" in payload:
                         points = payload["manual_action_points"]
                         if not isinstance(points, dict):
@@ -603,6 +693,7 @@ class PandoraCore:
         try:
             self.server.serve_forever(poll_interval=0.25)
         finally:
+            self._ai_stop.set()
             self.monitor.stop()
             if self.pid_file.exists():
                 self.pid_file.unlink()
